@@ -13,12 +13,26 @@
 
 ## Технологии
 
+### Backend
+
 - Python
 - FastAPI
-- PostgreSQL
 - SQLAlchemy
+- PostgreSQL
 - Alembic
 - Docker Compose
+
+### Frontend
+
+- React
+- JavaScript
+- Vite
+- CSS
+
+### Инструменты
+
+- Git
+- GitHub
 
 ## Запуск проекта
 
