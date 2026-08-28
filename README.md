@@ -81,3 +81,29 @@ http://127.0.0.1:8000/docs
 | DELETE | `/tickets/{ticket_id}` | Удалить обращение |
 | POST | `/tickets/{ticket_id}/comments` | Добавить комментарий |
 | GET | `/tickets/{ticket_id}/comments` | Получить комментарии обращения |
+
+## Запуск React-интерфейса
+
+После запуска PostgreSQL и FastAPI открой второй терминал и выполни:
+
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+
+Интерфейс будет доступен по адресу:
+
+```text
+http://localhost:5173/
+```
+
+Для работы интерфейса должны одновременно быть запущены:
+
+```text
+PostgreSQL: Docker Compose
+FastAPI:    http://127.0.0.1:8000
+React:      http://localhost:5173
+```
+
+React-интерфейс позволяет создавать, просматривать, фильтровать, изменять статус и удалять обращения, а также добавлять комментарии.
