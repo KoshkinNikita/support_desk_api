@@ -6,18 +6,34 @@ from fastapi import Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.database import engine, get_db
-from app.models import Ticket, Comment
+from app.models import Ticket, Comment, User
+from app.security import (
+    create_access_token,
+    get_password_hash,
+    verify_password,
+    get_username_from_token
+)
 from app.schemas import (
+    UserCreate,
+    UserRead,
     CommentCreate,
     CommentRead,
     TicketCreate,
     TicketStatusUpdate,
     TicketUpdate,
     TicketStatus,
-    TicketRead)
+    TicketRead,
+    Token,
+    UserLogin)
+
+from fastapi.security import (
+    HTTPAuthorizationCredentials,
+    HTTPBearer,
+)
 
 
 app = FastAPI()
+bearer_scheme = HTTPBearer()
 
 app.add_middleware(
     CORSMiddleware,
@@ -27,6 +43,44 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+def get_current_user(
+    credentials: HTTPAuthorizationCredentials = Depends(
+        bearer_scheme
+    ),
+    db: Session = Depends(get_db),
+):
+    username = get_username_from_token(
+        credentials.credentials
+    )
+
+    if username is None:
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid or expired token",
+        )
+
+    user = db.scalar(
+        select(User).where(User.username == username)
+    )
+
+    if user is None:
+        raise HTTPException(
+            status_code=401,
+            detail="User not found",
+        )
+
+    return user
+
+def require_employee(
+    current_user: User = Depends(get_current_user),
+):
+    if current_user.role != "employee":
+        raise HTTPException(
+            status_code=403,
+            detail="Employee access required",
+        )
+
+    return current_user
 
 @app.get("/")
 def read_root():
@@ -39,11 +93,16 @@ def database_check():
 
     return {"database": "connected"}
 
-@app.post("/tickets", response_model= TicketRead)
-def create_ticket(ticket: TicketCreate, db: Session = Depends(get_db)):
+@app.post("/tickets", response_model=TicketRead)
+def create_ticket(
+    ticket: TicketCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     db_ticket = Ticket(
         title=ticket.title,
         description=ticket.description,
+        user_id=current_user.id,
     )
 
     db.add(db_ticket)
@@ -86,6 +145,7 @@ def get_ticket(ticket_id: int, db: Session = Depends(get_db)):
 def update_ticket_status(
     ticket_id: int,
     status_data: TicketStatusUpdate,
+    current_employee: User = Depends(require_employee),
     db: Session = Depends(get_db),
 ):
     ticket = db.get(Ticket, ticket_id)
@@ -95,6 +155,7 @@ def update_ticket_status(
             status_code=404,
             detail="Ticket not found",
         )
+
 
     ticket.status = status_data.status
     db.commit()
@@ -108,12 +169,19 @@ def update_ticket(
     ticket_data: TicketUpdate,
     db: Session = Depends(get_db),
 ):
+    current_user: User = Depends(get_current_user),
     ticket = db.get(Ticket, ticket_id)
 
     if ticket is None:
         raise HTTPException(
             status_code=404,
             detail="Ticket not found",
+        )
+
+    if ticket.user_id != current_user.id:
+        raise HTTPException(
+            status_code=403,
+            detail="You can only edit your own tickets",
         )
 
     update_data = ticket_data.model_dump(exclude_unset=True)
@@ -130,6 +198,7 @@ def update_ticket(
 def delete_ticket(
     ticket_id: int,
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     ticket = db.get(Ticket, ticket_id)
 
@@ -139,16 +208,26 @@ def delete_ticket(
             detail="Ticket not found",
         )
 
+    if ticket.user_id != current_user.id:
+        raise HTTPException(
+            status_code=403,
+            detail="You can only delete your own tickets",
+        )
+
     db.delete(ticket)
     db.commit()
 
     return {"message": "Ticket deleted"}
 
-@app.post("/tickets/{ticket_id}/comments", response_model=CommentRead)
+@app.post(
+    "/tickets/{ticket_id}/comments",
+    response_model=CommentRead,
+)
 def create_comment(
     ticket_id: int,
     comment_data: CommentCreate,
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     ticket = db.get(Ticket, ticket_id)
 
@@ -160,6 +239,7 @@ def create_comment(
 
     comment = Comment(
         ticket_id=ticket_id,
+        user_id=current_user.id,
         text=comment_data.text,
     )
 
@@ -194,3 +274,68 @@ def get_ticket_comments(
     comments = db.scalars(statement).all()
 
     return comments
+
+@app.post(
+    "/users/register",
+    response_model=UserRead,
+    status_code=201,
+)
+def register_user(
+    user_data: UserCreate,
+    db: Session = Depends(get_db),
+):
+    existing_user = db.scalar(
+        select(User).where(User.username == user_data.username)
+    )
+
+    if existing_user is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="Username already exists",
+        )
+
+    user = User(
+        username=user_data.username,
+        password_hash=get_password_hash(user_data.password),
+        role="client",
+    )
+
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+
+    return user
+
+@app.post("/users/login", response_model=Token)
+def login_user(
+    user_data: UserLogin,
+    db: Session = Depends(get_db),
+):
+    user = db.scalar(
+        select(User).where(User.username == user_data.username)
+    )
+
+    if user is None or not verify_password(
+        user_data.password,
+        user.password_hash,
+    ):
+        raise HTTPException(
+            status_code=401,
+            detail="Incorrect username or password",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    access_token = create_access_token(
+        {"sub": user.username}
+    )
+
+    return {
+        "access_token": access_token,
+        "token_type": "bearer",
+    }
+
+@app.get("/users/me", response_model=UserRead)
+def read_current_user(
+    current_user: User = Depends(get_current_user),
+):
+    return current_user

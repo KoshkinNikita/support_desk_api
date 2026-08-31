@@ -13,6 +13,7 @@ class TicketStatus(str, Enum):
 
 class TicketRead(BaseModel):
     id: int
+    user_id: int | None
     title: str
     description: str
     status: TicketStatus
@@ -34,8 +35,31 @@ class CommentCreate(BaseModel):
 
 class CommentRead(BaseModel):
     id: int
+    user_id: int | None
     ticket_id: int
     text: str
     created_at: datetime
 
     model_config = {"from_attributes": True}
+
+class UserCreate(BaseModel):
+    username: str = Field(min_length=3, max_length=50)
+    password: str = Field(min_length=6, max_length=100)
+
+
+class UserRead(BaseModel):
+    id: int
+    username: str
+    role: str
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+class UserLogin(BaseModel):
+    username: str
+    password: str
+
+
+class Token(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
